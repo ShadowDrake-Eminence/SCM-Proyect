@@ -13,7 +13,6 @@ import {
   FlaskConical, 
   CheckCircle, 
   RefreshCw,
-  Clock,
   ShieldAlert,
   Search,
   FileText,
@@ -930,24 +929,6 @@ export default function App() {
           </div>
 
         </div>
-
-        {/* Explain/Help section */}
-        <section className="mt-20 bg-white dark:bg-black/40 border border-black/5 dark:border-white/10 rounded-xl p-8 shadow-[0_4px_30px_rgba(0,0,0,0.02)]">
-          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-8">
-            <div className="space-y-2">
-              <h4 className="font-sans font-light text-black dark:text-white text-sm uppercase tracking-[0.15em]">
-                Mecánica de Simulación Macromolecular
-              </h4>
-              <p className="text-xs text-black/40 dark:text-white/40 font-sans max-w-3xl leading-relaxed">
-                El motor cuántico predictivo formula de manera lógica combinaciones basadas en los orbitales de los elementos seleccionados. Al alternar propiedades técnicas, el sistema calcula de manera predictiva la geometría espacial del polímero resultante para entregar estructuras inéditas listas para su síntesis empírica.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider font-mono text-black/50 dark:text-white/50 bg-neutral-50 dark:bg-neutral-900 border border-black/5 dark:border-white/5 px-4 py-2 rounded shrink-0">
-              <Clock className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>Base de Datos: 20 Propuestas Teóricas Activas</span>
-            </div>
-          </div>
-        </section>
 
       </main>
 
