@@ -29,8 +29,8 @@ import {
 export default function App() {
   // Application states
   const [materialType, setMaterialType] = useState<MaterialType>('Polímeros');
-  const [selectedElements, setSelectedElements] = useState<string[]>(['C', 'H']);
-  const [selectedTags, setSelectedTags] = useState<string[]>(['cheap', 'flexible']);
+  const [selectedElements, setSelectedElements] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [combinations, setCombinations] = useState<GeneratedMaterial[]>([]);
   const [selectedCandidate, setSelectedCandidate] = useState<GeneratedMaterial | null>(null);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
@@ -114,59 +114,6 @@ export default function App() {
   const selectionFeasibility = validateSelectionFeasibility(selectedElements, selectedTags);
 
   useEffect(() => {
-    if (!selectionFeasibility.viable) {
-      setIsGenerating(false);
-      setGenerationStep('');
-      setGenerationError(selectionFeasibility.reason || 'La selección actual no es viable.');
-      return;
-    }
-
-    setGenerationError('');
-    resetExplorationIfSelectionChanged();
-    setIsGenerating(true);
-    setGenerationStep('Calculando combinaciones moleculares...');
-
-    const worker = createMaterialWorker();
-    workerRef.current = worker;
-    worker.onmessage = (event: MessageEvent<GeneratedMaterial[]>) => {
-      if (workerRef.current !== worker) return;
-
-      const list = event.data;
-      list.forEach(c => usedFormulasRef.current.add(c.formula));
-      setCombinations(list);
-      setIsGenerating(false);
-      setGenerationStep('');
-      if (list.length > 0) {
-        setSelectedCandidate(list[0]);
-        setActiveNotes(notebook[list[0].formula]?.note || '');
-      }
-
-      worker.terminate();
-      workerRef.current = null;
-    };
-    worker.onerror = () => {
-      if (workerRef.current !== worker) return;
-
-      setIsGenerating(false);
-      setGenerationStep('');
-      worker.terminate();
-      workerRef.current = null;
-    };
-    worker.postMessage({
-      selectedElements,
-      selectedTags,
-      excludeFormulas: Array.from(usedFormulasRef.current)
-    });
-
-    return () => {
-      worker.terminate();
-      if (workerRef.current === worker) {
-        workerRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
     return () => {
       workerRef.current?.terminate();
       workerRef.current = null;
@@ -184,10 +131,7 @@ export default function App() {
   const handleToggleElement = (symbol: string) => {
     if (getForbiddenElements(selectedTags).includes(symbol)) return;
     if (selectedElements.includes(symbol)) {
-      // Don't allow empty selection for stable compounds
-      if (selectedElements.length > 1) {
-        setSelectedElements(selectedElements.filter(s => s !== symbol));
-      }
+      setSelectedElements(selectedElements.filter(s => s !== symbol));
     } else {
       setSelectedElements([...selectedElements, symbol]);
     }
@@ -345,6 +289,7 @@ export default function App() {
       item.description.toLowerCase().includes(query)
     );
   });
+  const showEmptyCombinationsState = combinations.length === 0 && !isGenerating;
   const savedPolymerEntries = Object.values(savedPolymers);
   const notebookEntries = Object.entries(notebook);
   const savedItemCount = savedPolymerEntries.length + notebookEntries.length;
@@ -568,7 +513,7 @@ export default function App() {
               <button
                 id="synthesize-button"
                 onClick={handleExploreCombinations}
-                disabled={isGenerating || !selectionFeasibility.viable}
+                disabled={isGenerating || selectedElements.length === 0 || !selectionFeasibility.viable}
                 className={`w-full relative py-4 px-8 rounded-lg bg-black hover:bg-neutral-800 dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-black font-sans uppercase tracking-[0.2em] text-xs font-semibold transition-all duration-300 disabled:opacity-50 flex items-center justify-center gap-3 cursor-pointer border border-transparent ${
                   !selectionFeasibility.viable ? 'opacity-50 cursor-not-allowed grayscale' : ''
                 }`}
@@ -586,7 +531,7 @@ export default function App() {
                   </>
                 )}
               </button>
-              {!selectionFeasibility.viable && (
+              {selectedElements.length > 0 && !selectionFeasibility.viable && (
                 <p className="text-red-500 text-xs mt-2 animate-pulse">{selectionFeasibility.reason}</p>
               )}
               {generationError && selectionFeasibility.viable && (
@@ -611,10 +556,11 @@ export default function App() {
                   </p>
                 </div>
                 
-                {/* Export Button */}
                 <button
                   onClick={handleExportJSON}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono uppercase tracking-wider text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white border border-black/5 dark:border-white/5 rounded bg-neutral-50 hover:bg-neutral-100 dark:bg-neutral-900 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                  className={`flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono uppercase tracking-wider text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white border border-black/5 dark:border-white/5 rounded bg-neutral-50 hover:bg-neutral-100 dark:bg-neutral-900 dark:hover:bg-neutral-800 transition-colors cursor-pointer ${
+                    showEmptyCombinationsState ? 'hidden' : ''
+                  }`}
                 >
                   <FileJson className="w-3 h-3" />
                   <span>Exportar Reporte (JSON)</span>
@@ -622,7 +568,7 @@ export default function App() {
               </div>
 
               {/* Search Bar inside list */}
-              <div className="relative mb-4">
+              <div className={`relative mb-4 ${showEmptyCombinationsState ? 'hidden' : ''}`}>
                 <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-black/30 dark:text-white/30" />
                 <input
                   type="text"
@@ -634,10 +580,12 @@ export default function App() {
               </div>
 
               {/* Scrollable list container */}
-              <div className="max-h-[500px] overflow-y-auto divide-y divide-black/5 dark:divide-white/5 pr-1 space-y-1 scrollbar-thin scrollbar-thumb-black/10 dark:scrollbar-thumb-white/10">
+              <div className={`max-h-[500px] overflow-y-auto divide-y divide-black/5 dark:divide-white/5 pr-1 space-y-1 scrollbar-thin scrollbar-thumb-black/10 dark:scrollbar-thumb-white/10 ${
+                showEmptyCombinationsState ? 'hidden' : ''
+              }`}>
                 {filteredCombinations.length === 0 ? (
                   <div className="text-center py-10 text-xs text-black/40 dark:text-white/40 font-sans">
-                    No se hallaron combinaciones que coincidan con el término "{searchQuery}".
+                    No se hallaron combinaciones que coincidan con el término &quot;{searchQuery}&quot;.
                   </div>
                 ) : (
                   filteredCombinations.map((item, idx) => {
@@ -673,8 +621,8 @@ export default function App() {
                         {/* Formula & Match Score Badge */}
                         <div className="flex items-center gap-3 shrink-0">
                           <span className={`font-mono text-xs font-bold px-2 py-0.5 rounded border ${
-                            isSelected 
-                              ? 'bg-white/10 border-white/20 text-white dark:bg-black/10 dark:border-black/20 dark:text-black' 
+                            isSelected
+                              ? 'bg-white/10 border-white/20 text-white dark:bg-black/10 dark:border-black/20 dark:text-black'
                               : 'bg-neutral-50 dark:bg-neutral-900 border-black/5 dark:border-white/5 text-black/90 dark:text-white/90'
                           }`}>
                             {item.formula}
@@ -709,6 +657,23 @@ export default function App() {
                   })
                 )}
               </div>
+
+              {showEmptyCombinationsState && (
+                <ol className="space-y-4 py-5 text-xs text-black/50 dark:text-white/50 font-sans">
+                  <li className="flex items-start gap-3">
+                    <span className="font-mono text-emerald-700 dark:text-emerald-400">01</span>
+                    <span>Seleccione elementos base en la Tabla Periódica.</span>
+                  </li>
+                  <li className="flex items-start gap-3">
+                    <span className="font-mono text-emerald-700 dark:text-emerald-400">02</span>
+                    <span>(Opcional) Active etiquetas de propiedades técnicas.</span>
+                  </li>
+                  <li className="flex items-start gap-3">
+                    <span className="font-mono text-emerald-700 dark:text-emerald-400">03</span>
+                    <span>Presione &quot;Explorar Nuevas Combinaciones&quot;.</span>
+                  </li>
+                </ol>
+              )}
             </div>
 
           </div>
@@ -718,12 +683,46 @@ export default function App() {
             
             {/* SVG Molecular Bonds Visualizer for active candidate */}
             <div id="visualizer-card-section">
-              <MoleculeVisualizer 
-                nodes={selectedCandidate?.molecularStructure?.nodes || []}
-                links={selectedCandidate?.molecularStructure?.links || []}
-                materialName={selectedCandidate?.name || ''}
-                formula={selectedCandidate?.formula || ''}
-              />
+              {selectedCandidate ? (
+                <MoleculeVisualizer
+                  nodes={selectedCandidate.molecularStructure.nodes}
+                  links={selectedCandidate.molecularStructure.links}
+                  materialName={selectedCandidate.name}
+                  formula={selectedCandidate.formula}
+                />
+              ) : (
+                <div className="bg-white dark:bg-black/40 border border-black/5 dark:border-white/10 rounded-xl p-10 min-h-[420px] flex flex-col items-center justify-center text-center relative overflow-hidden">
+                  <div className="absolute inset-12 rounded-full bg-emerald-500/5 blur-3xl" />
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 180 180"
+                    className="relative w-48 h-48 mb-8 text-black/20 dark:text-white/20"
+                  >
+                    <g className="origin-center animate-spin [animation-duration:24s]">
+                      <ellipse cx="90" cy="90" rx="66" ry="32" fill="none" stroke="currentColor" strokeWidth="1" />
+                    </g>
+                    <g className="origin-center animate-spin [animation-duration:32s] [animation-direction:reverse]">
+                      <ellipse cx="90" cy="90" rx="48" ry="68" fill="none" stroke="currentColor" strokeWidth="1" />
+                    </g>
+                    <g stroke="currentColor" strokeOpacity="0.35" strokeWidth="1">
+                      <path d="M90 90 43 58M90 90 137 58M90 90 43 122M90 90 137 122M90 90 90 32M90 90 90 148" />
+                    </g>
+                    <circle cx="90" cy="90" r="7" className="fill-emerald-600/80 dark:fill-emerald-400/80 animate-pulse" />
+                    <circle cx="43" cy="58" r="4" className="fill-neutral-500/70 dark:fill-neutral-300/70 animate-pulse" />
+                    <circle cx="137" cy="58" r="4" className="fill-neutral-500/70 dark:fill-neutral-300/70 animate-pulse" />
+                    <circle cx="43" cy="122" r="4" className="fill-neutral-500/70 dark:fill-neutral-300/70 animate-pulse" />
+                    <circle cx="137" cy="122" r="4" className="fill-neutral-500/70 dark:fill-neutral-300/70 animate-pulse" />
+                    <circle cx="90" cy="32" r="3" className="fill-emerald-600/60 dark:fill-emerald-400/60 animate-pulse" />
+                    <circle cx="90" cy="148" r="3" className="fill-emerald-600/60 dark:fill-emerald-400/60 animate-pulse" />
+                  </svg>
+                  <h3 className="text-black/70 dark:text-white/70 uppercase tracking-[0.2em] text-xs font-semibold">
+                    Motor Molecular en Espera
+                  </h3>
+                  <p className="mt-3 max-w-sm text-xs leading-relaxed text-black/40 dark:text-white/40">
+                    Seleccione elementos en la tabla periódica y defina las propiedades requeridas para sintetizar nuevas estructuras 3D.
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Specifications Card */}
