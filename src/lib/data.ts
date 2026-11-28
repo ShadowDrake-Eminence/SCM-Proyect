@@ -284,6 +284,56 @@ export function generateMaterialCombinations(
     ]));
   };
 
+  type PolymerArchitecture = 'linear' | 'branched' | 'crosslinked' | 'network';
+
+  const adjustTerminalSubscripts = (
+    subscripts: Record<string, number>,
+    architecture: PolymerArchitecture
+  ): boolean => {
+    const backboneSymbols = Object.keys(subscripts).filter(sym => getValency(sym) >= 2 && subscripts[sym] > 0);
+    const terminalSymbols = Object.keys(subscripts).filter(sym => getValency(sym) === 1 && subscripts[sym] > 0);
+    const backboneAtoms = backboneSymbols.reduce((sum, sym) => sum + subscripts[sym], 0);
+    const backboneSites = backboneSymbols.reduce((sum, sym) => sum + getValency(sym) * subscripts[sym], 0);
+    const maxAvailableSites = backboneSites - 2 * (backboneAtoms - 1);
+    const minAvailableSites = Math.max(
+      maxAvailableSites % 2,
+      maxAvailableSites - 2 * (backboneAtoms - 1)
+    );
+    const wantsSaturatedChain = tags.includes('elastic') || tags.includes('flexible');
+    let reductions: number[];
+    if (architecture === 'network') {
+      reductions = [6, 8];
+    } else if (architecture === 'crosslinked') {
+      reductions = [2, 4];
+    } else if (wantsSaturatedChain) {
+      reductions = [0, 2];
+    } else {
+      return true;
+    }
+
+    const possibleTargets = Array.from(new Set(reductions
+      .map(reduction => Math.max(minAvailableSites, maxAvailableSites - reduction))
+      .filter(target => target >= terminalSymbols.length)));
+    if (
+      possibleTargets.length === 0 &&
+      (architecture === 'crosslinked' || architecture === 'network') &&
+      maxAvailableSites >= terminalSymbols.length
+    ) {
+      possibleTargets.push(maxAvailableSites);
+    }
+
+    if (possibleTargets.length === 0 || terminalSymbols.length === 0) return false;
+
+    const principalTerminal = terminalSymbols.includes('H') ? 'H' : terminalSymbols[0];
+    const target = possibleTargets[randomInt(0, possibleTargets.length - 1)];
+    terminalSymbols.forEach(sym => {
+      subscripts[sym] = sym === principalTerminal
+        ? target - terminalSymbols.length + 1
+        : 1;
+    });
+    return true;
+  };
+
   FAMILIES.forEach((fam, index) => {
     const id = `scm-candidate-${index + 1}`;
 
@@ -297,10 +347,53 @@ export function generateMaterialCombinations(
     let isValid = false;
     let formula = '';
     let sortedSymbols: string[] = [];
+    let targetArchitecture: PolymerArchitecture = 'linear';
     const maxOuterAttempts = 250;
 
     for (let outer = 0; outer < maxOuterAttempts; outer++) {
       subscripts = buildRandomSubscripts();
+      const backboneCount = Object.keys(subscripts).reduce(
+        (count, sym) => count + (getValency(sym) >= 2 ? subscripts[sym] : 0),
+        0
+      );
+      const familyMiddle = fam.middle.toLowerCase();
+      if (
+        backboneCount >= 8 &&
+        (
+          tags.includes('strong') ||
+          familyMiddle.includes('termoestable') ||
+          familyMiddle.includes('poro') ||
+          index % 4 === 3
+        )
+      ) {
+        targetArchitecture = 'network';
+      } else if (
+        backboneCount >= 6 &&
+        (
+          tags.includes('elastic') ||
+          familyMiddle.includes('reticul') ||
+          familyMiddle.includes('siloxano') ||
+          index % 4 === 2
+        )
+      ) {
+        targetArchitecture = 'crosslinked';
+      } else if (
+        backboneCount >= 4 &&
+        (
+          familyMiddle.includes('ramific') ||
+          familyMiddle.includes('dendr') ||
+          index % 4 === 1
+        )
+      ) {
+        targetArchitecture = 'branched';
+      } else {
+        targetArchitecture = 'linear';
+      }
+
+      if (!adjustTerminalSubscripts(subscripts, targetArchitecture)) {
+        isValid = false;
+        continue;
+      }
 
       isValid = validarEstequiometria(subscripts);
 
@@ -422,25 +515,13 @@ export function generateMaterialCombinations(
     });
 
     backboneList.sort((a, b) => getValency(b) - getValency(a));
-    const wantsBranched = backboneList.length >= 4 && (
-      fam.middle.toLowerCase().includes('ramific') ||
-      fam.middle.toLowerCase().includes('dendr') ||
-      fam.middle.toLowerCase().includes('reticul') ||
-      index % 2 === 1
-    );
-    const mainChainLength = wantsBranched
-      ? Math.max(
-          3,
-          backboneList.length - 4,
-          Math.min(backboneList.length - 1, Math.round(backboneList.length * 0.7))
-        )
-      : backboneList.length;
-    const mainChain = backboneList.slice(0, mainChainLength);
-    const branchPool = backboneList.slice(mainChainLength);
     const freeValence = new Map<string, number>();
     const backboneLinks: typeof links = [];
     const occupiedBranchSides = new Map<string, Set<'top' | 'bot'>>();
     const lateralBranches: Array<{ node: (typeof nodes)[number]; branchSide: 'top' | 'bot' }> = [];
+    const skeletonNodes: Array<(typeof nodes)[number]> = [];
+    const mainChainNodes: Array<(typeof nodes)[number]> = [];
+    let crossLinkCount = 0;
 
     const createBackboneNode = (sym: string, id: string, x: number, y: number) => {
       const node = {
@@ -452,6 +533,7 @@ export function generateMaterialCombinations(
         size: sym === 'Si' ? 20 : 18
       };
       nodes.push(node);
+      skeletonNodes.push(node);
       freeValence.set(id, getValency(sym));
       occupiedBranchSides.set(id, new Set());
       return node;
@@ -464,79 +546,182 @@ export function generateMaterialCombinations(
       freeValence.set(target, (freeValence.get(target) || 0) - 1);
     };
 
-    const mainChainNodes = mainChain.map((sym, i) => {
-      const y = 110 + (i % 2 === 0 ? -10 : 10);
-      return createBackboneNode(sym, `${sym}_b${i}`, 60 + i * 95, y);
-    });
+    const totalFreeValence = () =>
+      Array.from(freeValence.values()).reduce((sum, valence) => sum + valence, 0);
 
-    for (let i = 1; i < mainChainNodes.length; i++) {
-      connectBackboneNodes(mainChainNodes[i - 1].id, mainChainNodes[i].id);
-    }
+    if (targetArchitecture === 'crosslinked') {
+      const topSymbols = backboneList.slice(0, Math.ceil(backboneList.length / 2));
+      const bottomSymbols = backboneList.slice(topSymbols.length);
+      const rowTop = topSymbols.map((sym, col) =>
+        createBackboneNode(sym, `${sym}_xt${col}`, 60 + col * 95, 65)
+      );
+      const rowBot = bottomSymbols.map((sym, col) =>
+        createBackboneNode(sym, `${sym}_xb${col}`, 60 + col * 95, 155)
+      );
 
-    branchPool.forEach((sym, branchIndex) => {
-      const internalIndices = mainChainNodes
-        .map((_, i) => i)
-        .filter(i => i >= 1 && i <= mainChainNodes.length - 2);
-      const candidateIndices = [
-        ...internalIndices,
-        ...mainChainNodes.map((_, i) => i).filter(i => !internalIndices.includes(i))
-      ];
-      const parentIndex = candidateIndices.find(i => {
-        const node = mainChainNodes[i];
-        const occupied = occupiedBranchSides.get(node.id);
-        return (freeValence.get(node.id) || 0) >= 1 &&
-          (!!occupied && (!occupied.has('top') || !occupied.has('bot')));
+      [rowTop, rowBot].forEach(row => {
+        for (let col = 1; col < row.length; col++) {
+          connectBackboneNodes(row[col - 1].id, row[col].id);
+        }
       });
 
-      if (parentIndex !== undefined) {
-        const parent = mainChainNodes[parentIndex];
-        const occupied = occupiedBranchSides.get(parent.id)!;
-        const branchSide = occupied.has('top') ? 'bot' : 'top';
-        occupied.add(branchSide);
-        const dy = branchSide === 'top' ? -68 : 68;
-        const branchNode = createBackboneNode(
-          sym,
-          `${sym}_br${branchIndex}`,
-          parent.x,
-          parent.y + dy
+      const sparePairs = Math.floor((totalFreeValence() - terminalList.length) / 2);
+      const availableColumns = rowTop
+        .map((_, col) => col)
+        .filter(col =>
+          rowBot[col] &&
+          (freeValence.get(rowTop[col].id) || 0) >= 1 &&
+          (freeValence.get(rowBot[col].id) || 0) >= 1
         );
-        connectBackboneNodes(parent.id, branchNode.id);
-        lateralBranches.push({ node: branchNode, branchSide });
-        return;
+      const targetCrossLinks = Math.min(2, sparePairs, availableColumns.length);
+      const preferredColumns = targetCrossLinks === 1
+        ? [availableColumns[Math.floor(availableColumns.length / 2)]]
+        : targetCrossLinks === 2
+          ? [availableColumns[0], availableColumns[availableColumns.length - 1]]
+          : [];
+
+      for (const col of Array.from(new Set([...preferredColumns, ...availableColumns]))) {
+        if (crossLinkCount >= targetCrossLinks) break;
+        if (
+          rowBot[col] &&
+          (freeValence.get(rowTop[col].id) || 0) >= 1 &&
+          (freeValence.get(rowBot[col].id) || 0) >= 1
+        ) {
+          connectBackboneNodes(rowTop[col].id, rowBot[col].id);
+          crossLinkCount++;
+        }
+      }
+    } else if (targetArchitecture === 'network') {
+      const rowCount = backboneList.length >= 9 ? 3 : 2;
+      const columnCount = Math.ceil(backboneList.length / rowCount);
+      const grid: Array<Array<(typeof nodes)[number]>> = Array.from({ length: rowCount }, () => []);
+      backboneList.forEach((sym, i) => {
+        const row = Math.floor(i / columnCount);
+        const col = i % columnCount;
+        grid[row].push(createBackboneNode(
+          sym,
+          `${sym}_net${i}`,
+          60 + col * 95,
+          65 + row * 85
+        ));
+      });
+
+      grid.forEach(row => {
+        for (let col = 1; col < row.length; col++) {
+          connectBackboneNodes(row[col - 1].id, row[col].id);
+        }
+      });
+
+      let totalFree = totalFreeValence();
+      for (let row = 0; row < grid.length - 1 && totalFree > terminalList.length; row++) {
+        const columnLimit = Math.min(grid[row].length, grid[row + 1].length);
+        for (let col = 0; col < columnLimit && totalFree > terminalList.length; col++) {
+          const upper = grid[row][col];
+          const lower = grid[row + 1][col];
+          if (
+            (freeValence.get(upper.id) || 0) >= 1 &&
+            (freeValence.get(lower.id) || 0) >= 1
+          ) {
+            connectBackboneNodes(upper.id, lower.id);
+            totalFree -= 2;
+            crossLinkCount++;
+          }
+        }
+      }
+    } else {
+      const isBranched = targetArchitecture === 'branched';
+      const mainChainLength = isBranched
+        ? Math.max(
+            3,
+            backboneList.length - 4,
+            Math.min(backboneList.length - 1, Math.round(backboneList.length * 0.7))
+          )
+        : backboneList.length;
+      const mainChain = backboneList.slice(0, mainChainLength);
+      const branchPool = backboneList.slice(mainChainLength);
+
+      mainChain.forEach((sym, i) => {
+        const y = 110 + (i % 2 === 0 ? -10 : 10);
+        mainChainNodes.push(createBackboneNode(sym, `${sym}_b${i}`, 60 + i * 95, y));
+      });
+
+      for (let i = 1; i < mainChainNodes.length; i++) {
+        connectBackboneNodes(mainChainNodes[i - 1].id, mainChainNodes[i].id);
       }
 
-      const last = mainChainNodes[mainChainNodes.length - 1];
-      if (last && (freeValence.get(last.id) || 0) > 0) {
-        const branchNode = createBackboneNode(
-          sym,
-          `${sym}_b${mainChainNodes.length}`,
-          last.x + 95,
-          110 + (mainChainNodes.length % 2 === 0 ? -10 : 10)
-        );
-        mainChainNodes.push(branchNode);
-        connectBackboneNodes(last.id, branchNode.id);
-        return;
-      }
+      branchPool.forEach((sym, branchIndex) => {
+        const internalIndices = mainChainNodes
+          .map((_, i) => i)
+          .filter(i => i >= 1 && i <= mainChainNodes.length - 2);
+        const candidateIndices = [
+          ...internalIndices,
+          ...mainChainNodes.map((_, i) => i).filter(i => !internalIndices.includes(i))
+        ];
+        const parentIndex = candidateIndices.find(i => {
+          const node = mainChainNodes[i];
+          const occupied = occupiedBranchSides.get(node.id);
+          return (freeValence.get(node.id) || 0) >= 1 &&
+            (!!occupied && (!occupied.has('top') || !occupied.has('bot')));
+        });
 
-      const first = mainChainNodes[0];
-      if (first && (freeValence.get(first.id) || 0) > 0) {
-        const branchNode = createBackboneNode(
-          sym,
-          `${sym}_b${mainChainNodes.length}`,
-          first.x - 95,
-          110 + (mainChainNodes.length % 2 === 0 ? -10 : 10)
-        );
-        mainChainNodes.unshift(branchNode);
-        connectBackboneNodes(branchNode.id, first.id);
-      }
-    });
+        if (parentIndex !== undefined) {
+          const parent = mainChainNodes[parentIndex];
+          const occupied = occupiedBranchSides.get(parent.id)!;
+          const branchSide = occupied.has('top') ? 'bot' : 'top';
+          occupied.add(branchSide);
+          const dy = branchSide === 'top' ? -68 : 68;
+          const branchNode = createBackboneNode(
+            sym,
+            `${sym}_br${branchIndex}`,
+            parent.x,
+            parent.y + dy
+          );
+          connectBackboneNodes(parent.id, branchNode.id);
+          lateralBranches.push({ node: branchNode, branchSide });
+          return;
+        }
+
+        const last = mainChainNodes[mainChainNodes.length - 1];
+        if (last && (freeValence.get(last.id) || 0) > 0) {
+          const branchNode = createBackboneNode(
+            sym,
+            `${sym}_b${mainChainNodes.length}`,
+            last.x + 95,
+            110 + (mainChainNodes.length % 2 === 0 ? -10 : 10)
+          );
+          mainChainNodes.push(branchNode);
+          connectBackboneNodes(last.id, branchNode.id);
+          return;
+        }
+
+        const first = mainChainNodes[0];
+        if (first && (freeValence.get(first.id) || 0) > 0) {
+          const branchNode = createBackboneNode(
+            sym,
+            `${sym}_b${mainChainNodes.length}`,
+            first.x - 95,
+            110 + (mainChainNodes.length % 2 === 0 ? -10 : 10)
+          );
+          mainChainNodes.unshift(branchNode);
+          connectBackboneNodes(branchNode.id, first.id);
+        }
+      });
+    }
 
     let totalFree = Array.from(freeValence.values()).reduce((sum, valence) => sum + valence, 0);
+    const hasDoubleBond = (nodeId: string) =>
+      links.some(link => link.type === 'double' && (link.source === nodeId || link.target === nodeId));
     for (const link of backboneLinks) {
       if (totalFree <= terminalList.length) break;
       const sourceFree = freeValence.get(link.source) || 0;
       const targetFree = freeValence.get(link.target) || 0;
-      if (link.type === 'single' && sourceFree > 0 && targetFree > 0) {
+      if (
+        link.type === 'single' &&
+        sourceFree > 0 &&
+        targetFree > 0 &&
+        !hasDoubleBond(link.source) &&
+        !hasDoubleBond(link.target)
+      ) {
         link.type = 'double';
         freeValence.set(link.source, sourceFree - 1);
         freeValence.set(link.target, targetFree - 1);
@@ -566,34 +751,64 @@ export function generateMaterialCombinations(
       termIdx++;
     };
 
-    mainChainNodes.forEach((node, i) => {
-      const occupied = occupiedBranchSides.get(node.id) || new Set<'top' | 'bot'>();
-      const slots: Array<{ dx: number; dy: number; suffix: string }> = [];
-      if (!occupied.has('top')) slots.push({ dx: 0, dy: -52, suffix: 'top' });
-      if (!occupied.has('bot')) slots.push({ dx: 0, dy: 52, suffix: 'bot' });
-      if (i === 0) slots.push({ dx: -52, dy: 0, suffix: 'left' });
-      if (i === mainChainNodes.length - 1) slots.push({ dx: 52, dy: 0, suffix: 'right' });
-
-      for (const slot of slots) {
-        if ((freeValence.get(node.id) || 0) <= 0 || termIdx >= terminalList.length) break;
-        placeTerminal(node, slot);
-      }
-    });
-
-    lateralBranches.forEach(({ node, branchSide }) => {
-      const slots = branchSide === 'top'
+    const allTerminalSlots = [
+      { dx: 0, dy: -52, suffix: 'top', direction: 'up' },
+      { dx: 0, dy: 52, suffix: 'bot', direction: 'down' },
+      { dx: -52, dy: 0, suffix: 'left', direction: 'left' },
+      { dx: 52, dy: 0, suffix: 'right', direction: 'right' },
+      { dx: -42, dy: -42, suffix: 'top-left', direction: 'up-left' },
+      { dx: 42, dy: -42, suffix: 'top-right', direction: 'up-right' },
+      { dx: -42, dy: 42, suffix: 'bottom-left', direction: 'down-left' },
+      { dx: 42, dy: 42, suffix: 'bottom-right', direction: 'down-right' }
+    ];
+    const branchSlots = new Map(lateralBranches.map(({ node, branchSide }) => [
+      node.id,
+      branchSide === 'top'
         ? [
-            { dx: 0, dy: -46, suffix: 'top' },
-            { dx: -44, dy: -22, suffix: 'left' },
-            { dx: 44, dy: -22, suffix: 'right' }
+            { dx: 0, dy: -46, suffix: 'top', direction: 'up' },
+            { dx: -44, dy: -22, suffix: 'left', direction: 'up-left' },
+            { dx: 44, dy: -22, suffix: 'right', direction: 'up-right' }
           ]
         : [
-            { dx: 0, dy: 46, suffix: 'bot' },
-            { dx: -44, dy: 22, suffix: 'left' },
-            { dx: 44, dy: 22, suffix: 'right' }
-          ];
+            { dx: 0, dy: 46, suffix: 'bot', direction: 'down' },
+            { dx: -44, dy: 22, suffix: 'left', direction: 'down-left' },
+            { dx: 44, dy: 22, suffix: 'right', direction: 'down-right' }
+          ]
+    ]));
+    const skeletonById = new Map(skeletonNodes.map(node => [node.id, node]));
+    const isPositionClear = (
+      parent: (typeof nodes)[number],
+      slot: { dx: number; dy: number }
+    ) => nodes.every(node =>
+      node.id === parent.id ||
+      Math.hypot(node.x - parent.x - slot.dx, node.y - parent.y - slot.dy) >= 36
+    );
+
+    skeletonNodes.forEach(node => {
+      const occupiedDirections = new Set<string>();
+      backboneLinks.forEach(link => {
+        const neighborId = link.source === node.id
+          ? link.target
+          : link.target === node.id
+            ? link.source
+            : undefined;
+        const neighbor = neighborId ? skeletonById.get(neighborId) : undefined;
+        if (!neighbor) return;
+        const dx = neighbor.x - node.x;
+        const dy = neighbor.y - node.y;
+        if (Math.abs(dx) < Math.abs(dy) * 0.45) {
+          occupiedDirections.add(dy < 0 ? 'up' : 'down');
+        } else if (Math.abs(dy) < Math.abs(dx) * 0.45) {
+          occupiedDirections.add(dx < 0 ? 'left' : 'right');
+        } else {
+          occupiedDirections.add(`${dy < 0 ? 'up' : 'down'}-${dx < 0 ? 'left' : 'right'}`);
+        }
+      });
+
+      const slots = branchSlots.get(node.id) || allTerminalSlots;
       for (const slot of slots) {
         if ((freeValence.get(node.id) || 0) <= 0 || termIdx >= terminalList.length) break;
+        if (occupiedDirections.has(slot.direction) || !isPositionClear(node, slot)) continue;
         placeTerminal(node, slot);
       }
     });
@@ -624,10 +839,16 @@ export function generateMaterialCombinations(
       if (b === 'H') return 1;
       return a.localeCompare(b);
     });
-    const isActuallyBranched = lateralBranches.length > 0;
-    const topology = isActuallyBranched ? 'ramificado' : 'lineal';
-    const candidateName = `Polímero ${isActuallyBranched ? 'Ramificado' : 'Lineal'} SCM-X${100 + index + 1}`;
-    const scientificName = `Polímero ${topology} (${actualSymbols.join('-')})`;
+    const branchCount = lateralBranches.length;
+    const topology = crossLinkCount >= 3
+      ? 'Red polimérica tridimensional (reticulación densa)'
+      : crossLinkCount >= 1
+        ? 'Estructura polimérica entrecruzada (reticulada)'
+        : branchCount >= 1
+          ? 'Estructura macromolecular ramificada'
+          : 'Cadena polimérica lineal';
+    const candidateName = `${topology} SCM-X${100 + index + 1}`;
+    const scientificName = `${topology} (${actualSymbols.join('-')})`;
     const doubleBondCount = links.filter(link => link.type === 'double').length;
     const nodeById = new Map(nodes.map(node => [node.id, node]));
     const linkPairCounts = new Map<string, number>();
@@ -640,9 +861,13 @@ export function generateMaterialCombinations(
       linkPairCounts.set(pair, (linkPairCounts.get(pair) || 0) + 1);
     });
     const elementNames = actualSymbols.map(sym => ELEMENTS.find(element => element.symbol === sym)?.name || sym);
-    let description = isActuallyBranched
-      ? `Estructura macromolecular ramificada con ${lateralBranches.length} cadena(s) lateral(es). `
-      : 'Cadena polimérica lineal. ';
+    let description = crossLinkCount >= 3
+      ? `Red polimérica tridimensional (reticulación densa) con ${crossLinkCount} puentes cruzados. `
+      : crossLinkCount >= 1
+        ? `Estructura polimérica entrecruzada (reticulada) con ${crossLinkCount} puentes covalentes entre cadenas paralelas. `
+        : branchCount >= 1
+          ? `Estructura macromolecular ramificada con ${branchCount} cadena(s) lateral(es). `
+          : 'Cadena polimérica lineal. ';
     description += `Compuesta por ${nodes.length} átomos (${elementNames.join(', ')}) unidos mediante ${links.length} enlaces covalentes${doubleBondCount > 0 ? `, incluyendo ${doubleBondCount} enlace(s) doble(s)` : ' simples'}. `;
     description += `Pares de enlaces presentes: ${Array.from(linkPairCounts.entries()).map(([pair, count]) => `${pair} (${count})`).join(', ')}.`;
     if (linkPairCounts.has('O-Si') || linkPairCounts.has('Si-O')) {
