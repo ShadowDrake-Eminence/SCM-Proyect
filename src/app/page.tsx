@@ -28,6 +28,7 @@ import {
 
 export default function App() {
   // Application states
+  const [hasStarted, setHasStarted] = useState<boolean>(false);
   const [materialType, setMaterialType] = useState<MaterialType>('Polímeros');
   const [selectedElements, setSelectedElements] = useState<string[]>([]);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
@@ -98,6 +99,20 @@ export default function App() {
       console.error('No se pudieron guardar las notas en el almacenamiento local.', error);
     }
   }, [notebook, isHydrated]);
+
+  useEffect(() => {
+    if (hasStarted) return;
+
+    const handleStartKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Enter' || event.code === 'Space') {
+        event.preventDefault();
+        setHasStarted(true);
+      }
+    };
+
+    window.addEventListener('keydown', handleStartKeyDown);
+    return () => window.removeEventListener('keydown', handleStartKeyDown);
+  }, [hasStarted]);
 
   const getSelectionKey = () =>
     JSON.stringify([...selectedElements].sort()) + '|' + JSON.stringify([...selectedTags].sort());
@@ -295,7 +310,14 @@ export default function App() {
   const savedItemCount = savedPolymerEntries.length + notebookEntries.length;
 
   return (
-    <div className="min-h-screen bg-[#F9F9F9] dark:bg-black text-black dark:text-white font-sans selection:bg-neutral-800 selection:text-white pb-24 transition-colors duration-300">
+    <div
+      onClick={() => {
+        if (!hasStarted) setHasStarted(true);
+      }}
+      className={`min-h-screen bg-[#F9F9F9] dark:bg-black text-black dark:text-white font-sans selection:bg-neutral-800 selection:text-white pb-24 transition-colors duration-300 ${
+        !hasStarted ? 'cursor-pointer overflow-hidden h-screen' : ''
+      }`}
+    >
       
       {/* Delicate premium top line */}
       <div className="h-1 w-full bg-neutral-200 dark:bg-neutral-800" />
@@ -304,7 +326,9 @@ export default function App() {
         type="button"
         aria-label="Abrir Mi Laboratorio"
         onClick={() => setIsDrawerOpen(true)}
-        className="fixed top-5 left-5 z-40 bg-white dark:bg-neutral-950 border border-black/10 dark:border-white/15 rounded-lg p-2.5 shadow-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 transition-colors cursor-pointer"
+        className={`fixed top-5 left-5 z-40 bg-white dark:bg-neutral-950 border border-black/10 dark:border-white/15 rounded-lg p-2.5 shadow-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 transition-opacity duration-500 cursor-pointer ${
+          hasStarted ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
       >
         <Menu className="w-5 h-5" />
         {savedItemCount > 0 && (
@@ -455,18 +479,47 @@ export default function App() {
       )}
 
       {/* Elegant Editorial Header */}
-      <header className="container mx-auto px-6 pt-16 pb-8 flex flex-col items-center justify-center max-w-4xl">
-        <ScmLogo size="lg" className="mb-4" />
-        <p className="max-w-2xl text-center text-xs tracking-widest text-black/50 dark:text-white/50 uppercase leading-relaxed font-sans font-light mt-4">
+      <header
+        className={`container mx-auto px-6 flex flex-col items-center justify-center max-w-4xl relative transition-all duration-700 ease-out ${
+          hasStarted
+            ? 'min-h-0 pt-16 pb-8 scale-100'
+            : 'min-h-[92vh] justify-center scale-105'
+        }`}
+      >
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl transition-all duration-1000 ease-out ${
+            !hasStarted
+              ? 'w-[340px] h-[340px] sm:w-[460px] sm:h-[460px] opacity-100 scale-100 animate-pulse [animation-duration:4s]'
+              : 'w-[200px] h-[200px] opacity-0 scale-50'
+          }`}
+          style={{
+            background:
+              'radial-gradient(circle, rgba(255,255,255,0.14) 0%, rgba(16,185,129,0.06) 45%, rgba(0,0,0,0) 72%)',
+          }}
+        />
+        <ScmLogo size="lg" className="relative z-10 mb-4" />
+        <p className="relative z-10 max-w-2xl text-center text-xs tracking-widest text-black/50 dark:text-white/50 uppercase leading-relaxed font-sans font-light mt-4">
           Buscador Predictivo de Nuevas Fórmulas & Ingeniería Molecular Avanzada
         </p>
-        <p className="max-w-xl text-center text-[11px] text-black/40 dark:text-white/40 leading-relaxed font-sans mt-2">
-          Seleccione elementos de la tabla periódica y filtre con las etiquetas de propiedades técnicas para calcular <strong className="font-semibold text-black dark:text-white">20 propuestas de materiales orgánicos e híbridos inéditos</strong> listos para investigación profesional.
+        <p
+          aria-hidden={hasStarted}
+          className={`relative z-10 max-w-xl text-center text-xs tracking-[0.2em] uppercase text-black/60 dark:text-white/60 transition-all duration-500 ease-out ${
+            hasStarted ? 'mt-0 max-h-0 opacity-0' : 'mt-8 max-h-10 opacity-100 animate-pulse'
+          }`}
+        >
+          {!hasStarted && 'Bienvenido, para iniciar dé clic en cualquier lado'}
         </p>
       </header>
 
       {/* Main UI layout */}
-      <main className="container mx-auto px-6 max-w-7xl mt-4">
+      <main
+        className={`container mx-auto px-6 max-w-7xl transition-all duration-700 delay-150 ease-out ${
+          hasStarted
+            ? 'mt-4 opacity-100 translate-y-0 pointer-events-auto'
+            : 'opacity-0 translate-y-10 pointer-events-none max-h-0 overflow-hidden mt-0'
+        }`}
+      >
         
         {/* Category selector / context tracker */}
         <section className="mb-10" id="material-category-section">
@@ -932,7 +985,13 @@ export default function App() {
       </main>
 
       {/* Clean Minimalist Editorial Footer */}
-      <footer className="container mx-auto px-6 mt-24 text-center text-[10px] font-sans uppercase tracking-[0.2em] text-black/30 dark:text-white/30 space-y-2 max-w-4xl">
+      <footer
+        className={`container mx-auto px-6 text-center text-[10px] font-sans uppercase tracking-[0.2em] text-black/30 dark:text-white/30 space-y-2 max-w-4xl transition-all duration-700 delay-150 ease-out ${
+          hasStarted
+            ? 'mt-24 opacity-100 translate-y-0 pointer-events-auto'
+            : 'opacity-0 translate-y-10 pointer-events-none max-h-0 overflow-hidden mt-0'
+        }`}
+      >
         <p>© 2026 SCM - Software de Creación de Materiales. Todos los derechos reservados.</p>
         <p className="opacity-60 lowercase font-light italic normal-case tracking-normal">Modelado atómico predictivo con fines científicos y simulación experimental de polímeros.</p>
       </footer>
