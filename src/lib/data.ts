@@ -840,15 +840,15 @@ export function generateMaterialCombinations(
       return a.localeCompare(b);
     });
     const branchCount = lateralBranches.length;
-    const topology = crossLinkCount >= 3
-      ? 'Red polimérica tridimensional (reticulación densa)'
+    const architectureLabel = crossLinkCount >= 3
+      ? 'Red Polimérica'
       : crossLinkCount >= 1
-        ? 'Estructura polimérica entrecruzada (reticulada)'
+        ? 'Polímero Entrecruzado'
         : branchCount >= 1
-          ? 'Estructura macromolecular ramificada'
-          : 'Cadena polimérica lineal';
-    const candidateName = `${topology} SCM-X${100 + index + 1}`;
-    const scientificName = `${topology} (${actualSymbols.join('-')})`;
+          ? 'Polímero Ramificado'
+          : 'Polímero Lineal';
+    const candidateName = `${architectureLabel} SCM-X${100 + index + 1}`;
+    const scientificName = `${architectureLabel} (${actualSymbols.join('-')})`;
     const doubleBondCount = links.filter(link => link.type === 'double').length;
     const nodeById = new Map(nodes.map(node => [node.id, node]));
     const linkPairCounts = new Map<string, number>();
