@@ -3,9 +3,10 @@ import React from 'react';
 interface ScmLogoProps {
   className?: string;
   size?: 'sm' | 'md' | 'lg';
+  animated?: boolean;
 }
 
-export default function ScmLogo({ className = '', size = 'md' }: ScmLogoProps) {
+export default function ScmLogo({ className = '', size = 'md', animated = false }: ScmLogoProps) {
   const isLarge = size === 'lg';
   const isSmall = size === 'sm';
 
@@ -44,27 +45,46 @@ export default function ScmLogo({ className = '', size = 'md' }: ScmLogoProps) {
                 isLarge ? 'w-24 h-24' : 'w-16 h-16'
               }`}
             >
-              {/* Outer delicate circle */}
-              <circle cx="60" cy="60" r="50" stroke="currentColor" strokeWidth="1" opacity="0.15" />
-              {/* Star-like node network */}
-              <circle cx="60" cy="60" r="30" stroke="currentColor" strokeWidth="1" strokeDasharray="4 4" opacity="0.3" />
-              
-              {/* Central element bond */}
-              <line x1="60" y1="10" x2="60" y2="110" stroke="currentColor" strokeWidth="1" opacity="0.2" />
-              <line x1="10" y1="60" x2="110" y2="60" stroke="currentColor" strokeWidth="1" opacity="0.2" />
-              
-              <circle cx="60" cy="10" r="4" fill="currentColor" />
-              <circle cx="60" cy="110" r="4" fill="currentColor" />
-              <circle cx="10" cy="60" r="4" fill="currentColor" />
-              <circle cx="110" cy="60" r="4" fill="currentColor" />
-              
-              {/* Inner core atom */}
-              <circle cx="60" cy="60" r="10" stroke="currentColor" strokeWidth="1.5" />
-              <circle cx="60" cy="60" r="3" fill="currentColor" />
-              
-              {/* Orbiting ring */}
-              <ellipse cx="60" cy="60" rx="42" ry="14" stroke="currentColor" strokeWidth="1" transform="rotate(-30 60 60)" opacity="0.5" />
-              <ellipse cx="60" cy="60" rx="42" ry="14" stroke="currentColor" strokeWidth="1" transform="rotate(30 60 60)" opacity="0.5" />
+              <g
+                className={animated ? 'animate-spin [animation-duration:28s]' : ''}
+                style={{ transformOrigin: 'center', transformBox: 'view-box' }}
+              >
+                {/* Outer delicate circle */}
+                <circle cx="60" cy="60" r="50" stroke="currentColor" strokeWidth="1" opacity="0.15" />
+                {/* Central element bond */}
+                <line x1="60" y1="10" x2="60" y2="110" stroke="currentColor" strokeWidth="1" opacity="0.2" />
+                <line x1="10" y1="60" x2="110" y2="60" stroke="currentColor" strokeWidth="1" opacity="0.2" />
+                <circle cx="60" cy="10" r="4" fill="currentColor" />
+                <circle cx="60" cy="110" r="4" fill="currentColor" />
+                <circle cx="10" cy="60" r="4" fill="currentColor" />
+                <circle cx="110" cy="60" r="4" fill="currentColor" />
+              </g>
+
+              <g
+                className={animated ? 'animate-spin [animation-duration:18s] [animation-direction:reverse]' : ''}
+                style={{ transformOrigin: 'center', transformBox: 'view-box' }}
+              >
+                {/* Star-like node network */}
+                <circle cx="60" cy="60" r="30" stroke="currentColor" strokeWidth="1" strokeDasharray="4 4" opacity="0.3" />
+              </g>
+
+              <g
+                className={animated ? 'animate-spin [animation-duration:14s]' : ''}
+                style={{ transformOrigin: 'center', transformBox: 'view-box' }}
+              >
+                {/* Orbiting ring */}
+                <ellipse cx="60" cy="60" rx="42" ry="14" stroke="currentColor" strokeWidth="1" transform="rotate(-30 60 60)" opacity="0.5" />
+                <ellipse cx="60" cy="60" rx="42" ry="14" stroke="currentColor" strokeWidth="1" transform="rotate(30 60 60)" opacity="0.5" />
+              </g>
+
+              <g
+                className={animated ? 'animate-pulse [animation-duration:3s]' : ''}
+                style={{ transformOrigin: 'center', transformBox: 'view-box' }}
+              >
+                {/* Inner core atom */}
+                <circle cx="60" cy="60" r="10" stroke="currentColor" strokeWidth="1.5" />
+                <circle cx="60" cy="60" r="3" fill="currentColor" />
+              </g>
             </svg>
           </div>
 

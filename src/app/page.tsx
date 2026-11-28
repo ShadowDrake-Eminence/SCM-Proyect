@@ -498,7 +498,7 @@ export default function App() {
               'radial-gradient(circle, rgba(255,255,255,0.14) 0%, rgba(16,185,129,0.06) 45%, rgba(0,0,0,0) 72%)',
           }}
         />
-        <ScmLogo size="lg" className="relative z-10 mb-4" />
+        <ScmLogo size="lg" className="relative z-10 mb-4" animated={!hasStarted} />
         <p className="relative z-10 max-w-2xl text-center text-xs tracking-widest text-black/50 dark:text-white/50 uppercase leading-relaxed font-sans font-light mt-4">
           Buscador Predictivo de Nuevas Fórmulas & Ingeniería Molecular Avanzada
         </p>
