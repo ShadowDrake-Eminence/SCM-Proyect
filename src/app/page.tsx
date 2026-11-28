@@ -16,12 +16,15 @@ import {
   Clock,
   ShieldAlert,
   Search,
-  Save,
   FileText,
   Copy,
   FileJson,
   TrendingUp,
-  Award
+  Award,
+  Menu,
+  X,
+  Trash2,
+  Bookmark
 } from 'lucide-react';
 
 export default function App() {
@@ -37,13 +40,12 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [hoveredTagId, setHoveredTagId] = useState<string | null>(null);
   
-  // Professional Notes stored in key-value map (candidate.id -> notes string)
-  const [notebook, setNotebook] = useState<Record<string, string>>({});
+  const [notebook, setNotebook] = useState<Record<string, { note: string; material: GeneratedMaterial; updatedAt: string }>>({});
   const [activeNotes, setActiveNotes] = useState<string>('');
-
- // setTimeout 
- // Saved candidates for quick review (favorites)
-  const [savedCandidates, setSavedCandidates] = useState<Record<string, boolean>>({});
+  const [savedPolymers, setSavedPolymers] = useState<Record<string, GeneratedMaterial>>({});
+  const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
+  const [drawerTab, setDrawerTab] = useState<'polymers' | 'notes'>('polymers');
+  const [isHydrated, setIsHydrated] = useState<boolean>(false);
 
   // Rastrea las fórmulas ya entregadas en esta sesión, para que "Explorar nuevas
   // combinaciones" nunca repita una fórmula ya vista mientras la selección no cambie.
@@ -51,6 +53,52 @@ export default function App() {
   const usedFormulasRef = useRef<Set<string>>(new Set());
   const lastSelectionKeyRef = useRef<string>('');
   const workerRef = useRef<Worker | null>(null);
+
+  useEffect(() => {
+    try {
+      const savedPolymersData = localStorage.getItem('scm_saved_polymers');
+      if (savedPolymersData) {
+        const parsed: unknown = JSON.parse(savedPolymersData);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          setSavedPolymers(parsed as Record<string, GeneratedMaterial>);
+        }
+      }
+    } catch (error) {
+      console.error('No se pudieron cargar los polímeros guardados.', error);
+    }
+
+    try {
+      const notebookData = localStorage.getItem('scm_notebook');
+      if (notebookData) {
+        const parsed: unknown = JSON.parse(notebookData);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          setNotebook(parsed as Record<string, { note: string; material: GeneratedMaterial; updatedAt: string }>);
+        }
+      }
+    } catch (error) {
+      console.error('No se pudieron cargar las notas guardadas.', error);
+    } finally {
+      setIsHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    try {
+      localStorage.setItem('scm_saved_polymers', JSON.stringify(savedPolymers));
+    } catch (error) {
+      console.error('No se pudieron guardar los polímeros en el almacenamiento local.', error);
+    }
+  }, [savedPolymers, isHydrated]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    try {
+      localStorage.setItem('scm_notebook', JSON.stringify(notebook));
+    } catch (error) {
+      console.error('No se pudieron guardar las notas en el almacenamiento local.', error);
+    }
+  }, [notebook, isHydrated]);
 
   const getSelectionKey = () =>
     JSON.stringify([...selectedElements].sort()) + '|' + JSON.stringify([...selectedTags].sort());
@@ -91,7 +139,7 @@ export default function App() {
       setGenerationStep('');
       if (list.length > 0) {
         setSelectedCandidate(list[0]);
-        setActiveNotes(notebook[list[0].id] || '');
+        setActiveNotes(notebook[list[0].formula]?.note || '');
       }
 
       worker.terminate();
@@ -129,9 +177,9 @@ export default function App() {
   // Update active notes when selected candidate changes
   useEffect(() => {
     if (selectedCandidate) {
-      setActiveNotes(notebook[selectedCandidate.id] || '');
+      setActiveNotes(notebook[selectedCandidate.formula]?.note || '');
     }
-  }, [selectedCandidate]);
+  }, [selectedCandidate, notebook]);
 
   // Handle toggling periodic table elements
   const handleToggleElement = (symbol: string) => {
@@ -165,11 +213,29 @@ export default function App() {
     setSelectedElements(prev => prev.filter(symbol => !forbidden.has(symbol)));
   };
 
+  const updateCandidateNote = (candidate: GeneratedMaterial, value: string) => {
+    setNotebook(prev => {
+      if (value.trim() === '') {
+        const updated = { ...prev };
+        delete updated[candidate.formula];
+        return updated;
+      }
+
+      return {
+        ...prev,
+        [candidate.formula]: {
+          note: value,
+          material: candidate,
+          updatedAt: new Date().toLocaleDateString()
+        }
+      };
+    });
+  };
+
   // Save current note to state
   const handleSaveNote = () => {
     if (!selectedCandidate) return;
-    const updated = { ...notebook, [selectedCandidate.id]: activeNotes };
-    setNotebook(updated);
+    updateCandidateNote(selectedCandidate, activeNotes);
     
     // Simple visual feedback
     const btn = document.getElementById('save-note-btn');
@@ -183,11 +249,16 @@ export default function App() {
   };
 
   // Toggle saving candidates for later research
-  const handleToggleSaveCandidate = (id: string) => {
-    setSavedCandidates(prev => ({
-      ...prev,
-      [id]: !prev[id]
-    }));
+  const handleToggleSaveCandidate = (candidate: GeneratedMaterial) => {
+    setSavedPolymers(prev => {
+      const updated = { ...prev };
+      if (updated[candidate.formula]) {
+        delete updated[candidate.formula];
+      } else {
+        updated[candidate.formula] = candidate;
+      }
+      return updated;
+    });
   };
 
   // Main synthesis triggers to find new possible combinations
@@ -275,12 +346,169 @@ export default function App() {
       item.description.toLowerCase().includes(query)
     );
   });
+  const savedPolymerEntries = Object.values(savedPolymers);
+  const notebookEntries = Object.entries(notebook);
+  const savedItemCount = savedPolymerEntries.length + notebookEntries.length;
 
   return (
     <div className="min-h-screen bg-[#F9F9F9] dark:bg-black text-black dark:text-white font-sans selection:bg-neutral-800 selection:text-white pb-24 transition-colors duration-300">
       
       {/* Delicate premium top line */}
       <div className="h-1 w-full bg-neutral-200 dark:bg-neutral-800" />
+
+      <button
+        type="button"
+        aria-label="Abrir Mi Laboratorio"
+        onClick={() => setIsDrawerOpen(true)}
+        className="fixed top-5 left-5 z-40 bg-white dark:bg-neutral-950 border border-black/10 dark:border-white/15 rounded-lg p-2.5 shadow-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 transition-colors cursor-pointer"
+      >
+        <Menu className="w-5 h-5" />
+        {savedItemCount > 0 && (
+          <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 rounded-full bg-black dark:bg-white text-white dark:text-black text-[9px] font-mono flex items-center justify-center px-1">
+            {savedItemCount}
+          </span>
+        )}
+      </button>
+
+      {isDrawerOpen && (
+        <>
+          <button
+            type="button"
+            aria-label="Cerrar menú lateral"
+            onClick={() => setIsDrawerOpen(false)}
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 cursor-pointer"
+          />
+          <aside
+            aria-label="Mi Laboratorio"
+            className="fixed top-0 left-0 h-full w-full max-w-sm bg-white dark:bg-neutral-950 border-r border-black/10 dark:border-white/15 z-50 flex flex-col p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-black/10 dark:border-white/10 pb-5">
+              <div>
+                <h2 className="text-lg font-light tracking-wide">Mi Laboratorio</h2>
+                <p className="mt-1 text-[10px] uppercase tracking-widest text-black/40 dark:text-white/40">
+                  Polímeros y notas guardadas
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Cerrar Mi Laboratorio"
+                onClick={() => setIsDrawerOpen(false)}
+                className="rounded-lg border border-black/10 dark:border-white/15 p-2 hover:bg-neutral-100 dark:hover:bg-neutral-900 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setDrawerTab('polymers')}
+                className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                  drawerTab === 'polymers'
+                    ? 'bg-black text-white dark:bg-white dark:text-black border-transparent'
+                    : 'border-black/10 dark:border-white/15 text-black/60 dark:text-white/60 hover:bg-neutral-100 dark:hover:bg-neutral-900'
+                }`}
+              >
+                Polímeros Guardados ({savedPolymerEntries.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerTab('notes')}
+                className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                  drawerTab === 'notes'
+                    ? 'bg-black text-white dark:bg-white dark:text-black border-transparent'
+                    : 'border-black/10 dark:border-white/15 text-black/60 dark:text-white/60 hover:bg-neutral-100 dark:hover:bg-neutral-900'
+                }`}
+              >
+                Notas ({notebookEntries.length})
+              </button>
+            </div>
+
+            <div className="mt-5 flex-1 overflow-y-auto space-y-3 pr-1">
+              {drawerTab === 'polymers' ? (
+                savedPolymerEntries.length === 0 ? (
+                  <p className="py-10 text-center text-xs text-black/40 dark:text-white/40">
+                    Aún no hay polímeros guardados.
+                  </p>
+                ) : (
+                  savedPolymerEntries.map(polymer => (
+                    <div
+                      key={polymer.formula}
+                      className="flex items-center gap-2 rounded-xl border border-black/10 dark:border-white/10 p-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCandidate(polymer);
+                          setIsDrawerOpen(false);
+                        }}
+                        className="min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <span className="block truncate text-xs font-semibold">{polymer.name}</span>
+                        <span className="mt-1 block truncate font-mono text-[10px] text-black/45 dark:text-white/45">
+                          {polymer.formula}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Quitar ${polymer.name} de polímeros guardados`}
+                        onClick={() => setSavedPolymers(prev => {
+                          const updated = { ...prev };
+                          delete updated[polymer.formula];
+                          return updated;
+                        })}
+                        className="shrink-0 rounded-md p-2 text-black/40 dark:text-white/40 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))
+                )
+              ) : notebookEntries.length === 0 ? (
+                <p className="py-10 text-center text-xs text-black/40 dark:text-white/40">
+                  Aún no hay notas guardadas.
+                </p>
+              ) : (
+                notebookEntries.map(([formula, entry]) => (
+                  <div
+                    key={formula}
+                    className="flex items-start gap-2 rounded-xl border border-black/10 dark:border-white/10 p-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCandidate(entry.material);
+                        setIsDrawerOpen(false);
+                      }}
+                      className="min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <span className="block truncate text-xs font-semibold">{entry.material.name}</span>
+                      <span className="mt-1 block truncate font-mono text-[10px] text-black/45 dark:text-white/45">
+                        {entry.material.formula} · {entry.updatedAt}
+                      </span>
+                      <span className="mt-2 block line-clamp-3 text-xs leading-relaxed text-black/60 dark:text-white/60">
+                        {entry.note}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Eliminar nota de ${entry.material.name}`}
+                      onClick={() => setNotebook(prev => {
+                        const updated = { ...prev };
+                        delete updated[formula];
+                        return updated;
+                      })}
+                      className="shrink-0 rounded-md p-2 text-black/40 dark:text-white/40 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </aside>
+        </>
+      )}
 
       {/* Elegant Editorial Header */}
       <header className="container mx-auto px-6 pt-16 pb-8 flex flex-col items-center justify-center max-w-4xl">
@@ -415,7 +643,7 @@ export default function App() {
                 ) : (
                   filteredCombinations.map((item, idx) => {
                     const isSelected = selectedCandidate?.id === item.id;
-                    const isSaved = savedCandidates[item.id];
+                    const isSaved = Boolean(savedPolymers[item.formula]);
                     return (
                       <div
                         key={item.id}
@@ -467,14 +695,14 @@ export default function App() {
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleToggleSaveCandidate(item.id);
+                              handleToggleSaveCandidate(item);
                             }}
                             className={`p-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors ${
                               isSaved ? 'text-yellow-500' : isSelected ? 'text-white/30 hover:text-white' : 'text-black/20 dark:text-white/20'
                             }`}
-                            title={isSaved ? "Compuesto guardado en mis notas" : "Guardar para investigar posteriormente"}
+                            title={isSaved ? "Compuesto guardado" : "Guardar para investigar posteriormente"}
                           >
-                            ★
+                            <Bookmark className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
@@ -543,14 +771,15 @@ export default function App() {
                       <span>Copiar Datos</span>
                     </button>
                     <button
-                      onClick={() => handleToggleSaveCandidate(selectedCandidate.id)}
+                      onClick={() => handleToggleSaveCandidate(selectedCandidate)}
                       className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 text-[9px] font-mono uppercase tracking-wider border rounded transition-colors cursor-pointer ${
-                        savedCandidates[selectedCandidate.id]
+                        Boolean(savedPolymers[selectedCandidate.formula])
                           ? 'bg-yellow-500/10 border-yellow-500/20 text-yellow-600 dark:text-yellow-400'
                           : 'bg-neutral-50 hover:bg-neutral-100 dark:bg-neutral-900 dark:hover:bg-neutral-800 border-black/5 dark:border-white/5 text-black/60 dark:text-white/60'
                       }`}
                     >
-                      <span>★ {savedCandidates[selectedCandidate.id] ? 'Guardado' : 'Guardar Compuesto'}</span>
+                      <Bookmark className="w-3 h-3" />
+                      <span>{savedPolymers[selectedCandidate.formula] ? 'Guardado' : 'Guardar Compuesto'}</span>
                     </button>
                   </div>
                 </div>
@@ -600,9 +829,9 @@ export default function App() {
                     placeholder="Escriba aquí notas de investigación, hipótesis sintéticas o resultados de simulación para esta fórmula..."
                     value={activeNotes}
                     onChange={(e) => {
-                      setActiveNotes(e.target.value);
-                      // Auto-save silently to state
-                      setNotebook(prev => ({ ...prev, [selectedCandidate.id]: e.target.value }));
+                      const value = e.target.value;
+                      setActiveNotes(value);
+                      updateCandidateNote(selectedCandidate, value);
                     }}
                     className="w-full p-3 text-xs bg-neutral-50 dark:bg-neutral-950 border border-black/5 dark:border-white/5 rounded-lg focus:outline-none focus:border-black/25 dark:focus:border-white/25 placeholder-black/30 dark:placeholder-white/30 font-mono resize-none leading-relaxed"
                   />

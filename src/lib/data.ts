@@ -23,7 +23,7 @@ export const PROPERTY_TAGS: PropertyTag[] = [
   { id: 'bio', name: 'Biodegradable', description: 'Compuesto orgánico diseñado para descomponerse naturalmente.', icon: 'Leaf' },
   { id: 'strong', name: 'Alta Resistencia', description: 'Resistencia mecánica superior a la tracción y al impacto.', icon: 'Shield' },
   { id: 'transparent', name: 'Transparente', description: 'Excelente claridad óptica y transmisión de luz.', icon: 'Eye' },
-  { id: 'conductive', name: 'Termoconductor', description: 'Estructura dopada que disipa eficientemente el calor.', icon: 'Zap' },
+  { id: 'conductive', name: 'Conductor Eléctrico', description: 'Cadena con enlaces conjugados que permite el transporte de carga eléctrica.', icon: 'Zap' },
   { id: 'elastic', name: 'Elástico', description: 'Gran memoria elastomérica con alta recuperación de forma.', icon: 'Shuffle' }
 ];
 
@@ -300,8 +300,15 @@ export function generateMaterialCombinations(
       maxAvailableSites - 2 * (backboneAtoms - 1)
     );
     const wantsSaturatedChain = tags.includes('elastic') || tags.includes('flexible');
+    const wantsConjugation = tags.includes('conductive');
     let reductions: number[];
-    if (architecture === 'network') {
+    if (wantsConjugation && architecture === 'network') {
+      reductions = [backboneAtoms >= 9 ? 6 : 8];
+    } else if (wantsConjugation && architecture === 'crosslinked') {
+      reductions = [6];
+    } else if (wantsConjugation) {
+      reductions = [4];
+    } else if (architecture === 'network') {
       reductions = [6, 8];
     } else if (architecture === 'crosslinked') {
       reductions = [2, 4];
@@ -313,9 +320,13 @@ export function generateMaterialCombinations(
 
     const possibleTargets = Array.from(new Set(reductions
       .map(reduction => Math.max(minAvailableSites, maxAvailableSites - reduction))
-      .filter(target => target >= terminalSymbols.length)));
+      .filter(target =>
+        target >= terminalSymbols.length &&
+        (!wantsConjugation || maxAvailableSites - target >= 4)
+      )));
     if (
       possibleTargets.length === 0 &&
+      !wantsConjugation &&
       (architecture === 'crosslinked' || architecture === 'network') &&
       maxAvailableSites >= terminalSymbols.length
     ) {
@@ -517,6 +528,7 @@ export function generateMaterialCombinations(
     backboneList.sort((a, b) => getValency(b) - getValency(a));
     const freeValence = new Map<string, number>();
     const backboneLinks: typeof links = [];
+    const mainChainLinks: typeof links = [];
     const occupiedBranchSides = new Map<string, Set<'top' | 'bot'>>();
     const lateralBranches: Array<{ node: (typeof nodes)[number]; branchSide: 'top' | 'bot' }> = [];
     const skeletonNodes: Array<(typeof nodes)[number]> = [];
@@ -541,9 +553,11 @@ export function generateMaterialCombinations(
 
     const connectBackboneNodes = (source: string, target: string) => {
       links.push({ source, target, type: 'single' });
-      backboneLinks.push(links[links.length - 1]);
+      const link = links[links.length - 1];
+      backboneLinks.push(link);
       freeValence.set(source, (freeValence.get(source) || 0) - 1);
       freeValence.set(target, (freeValence.get(target) || 0) - 1);
+      return link;
     };
 
     const totalFreeValence = () =>
@@ -561,11 +575,14 @@ export function generateMaterialCombinations(
 
       [rowTop, rowBot].forEach(row => {
         for (let col = 1; col < row.length; col++) {
-          connectBackboneNodes(row[col - 1].id, row[col].id);
+          mainChainLinks.push(connectBackboneNodes(row[col - 1].id, row[col].id));
         }
       });
 
-      const sparePairs = Math.floor((totalFreeValence() - terminalList.length) / 2);
+      const doubleBondReserve = tags.includes('conductive') ? 4 : 0;
+      const sparePairs = Math.floor(
+        (totalFreeValence() - terminalList.length - doubleBondReserve) / 2
+      );
       const availableColumns = rowTop
         .map((_, col) => col)
         .filter(col =>
@@ -577,7 +594,9 @@ export function generateMaterialCombinations(
       const preferredColumns = targetCrossLinks === 1
         ? [availableColumns[Math.floor(availableColumns.length / 2)]]
         : targetCrossLinks === 2
-          ? [availableColumns[0], availableColumns[availableColumns.length - 1]]
+          ? tags.includes('conductive')
+            ? [availableColumns[0], availableColumns[1]]
+            : [availableColumns[0], availableColumns[availableColumns.length - 1]]
           : [];
 
       for (const col of Array.from(new Set([...preferredColumns, ...availableColumns]))) {
@@ -608,31 +627,69 @@ export function generateMaterialCombinations(
 
       grid.forEach(row => {
         for (let col = 1; col < row.length; col++) {
-          connectBackboneNodes(row[col - 1].id, row[col].id);
+          mainChainLinks.push(connectBackboneNodes(row[col - 1].id, row[col].id));
         }
       });
 
       let totalFree = totalFreeValence();
-      for (let row = 0; row < grid.length - 1 && totalFree > terminalList.length; row++) {
-        const columnLimit = Math.min(grid[row].length, grid[row + 1].length);
-        for (let col = 0; col < columnLimit && totalFree > terminalList.length; col++) {
+      const doubleBondReserve = tags.includes('conductive') ? 4 : 0;
+      const maxVerticalColumns = Math.max(...grid.map(row => row.length));
+      const createVerticalBridge = (
+        upper: (typeof nodes)[number] | undefined,
+        lower: (typeof nodes)[number] | undefined
+      ) => {
+        if (
+          !upper ||
+          !lower ||
+          (freeValence.get(upper.id) || 0) < 1 ||
+          (freeValence.get(lower.id) || 0) < 1
+        ) {
+          return false;
+        }
+
+        connectBackboneNodes(upper.id, lower.id);
+        totalFree -= 2;
+        crossLinkCount++;
+        return true;
+      };
+
+      for (let row = 0; row < grid.length - 1; row++) {
+        for (let col = 0; col < maxVerticalColumns; col++) {
           const upper = grid[row][col];
           const lower = grid[row + 1][col];
-          if (
-            (freeValence.get(upper.id) || 0) >= 1 &&
-            (freeValence.get(lower.id) || 0) >= 1
-          ) {
-            connectBackboneNodes(upper.id, lower.id);
-            totalFree -= 2;
-            crossLinkCount++;
+          if (createVerticalBridge(upper, lower)) break;
+        }
+      }
+
+      const hasLinkBetween = (first: string, second: string) =>
+        links.some(link =>
+          (link.source === first && link.target === second) ||
+          (link.source === second && link.target === first)
+        );
+      const minimumFree = terminalList.length + doubleBondReserve;
+      while (totalFree > minimumFree) {
+        let addedBridge = false;
+        for (let col = 0; col < maxVerticalColumns && totalFree > minimumFree; col++) {
+          for (let row = 0; row < grid.length - 1 && totalFree > minimumFree; row++) {
+            const upper = grid[row][col];
+            const lower = grid[row + 1][col];
+            if (
+              upper &&
+              lower &&
+              !hasLinkBetween(upper.id, lower.id) &&
+              createVerticalBridge(upper, lower)
+            ) {
+              addedBridge = true;
+            }
           }
         }
+        if (!addedBridge) break;
       }
     } else {
       const isBranched = targetArchitecture === 'branched';
       const mainChainLength = isBranched
         ? Math.max(
-            3,
+            tags.includes('conductive') ? Math.min(backboneList.length, 4) : 3,
             backboneList.length - 4,
             Math.min(backboneList.length - 1, Math.round(backboneList.length * 0.7))
           )
@@ -646,7 +703,7 @@ export function generateMaterialCombinations(
       });
 
       for (let i = 1; i < mainChainNodes.length; i++) {
-        connectBackboneNodes(mainChainNodes[i - 1].id, mainChainNodes[i].id);
+        mainChainLinks.push(connectBackboneNodes(mainChainNodes[i - 1].id, mainChainNodes[i].id));
       }
 
       branchPool.forEach((sym, branchIndex) => {
@@ -711,7 +768,11 @@ export function generateMaterialCombinations(
     let totalFree = Array.from(freeValence.values()).reduce((sum, valence) => sum + valence, 0);
     const hasDoubleBond = (nodeId: string) =>
       links.some(link => link.type === 'double' && (link.source === nodeId || link.target === nodeId));
-    for (const link of backboneLinks) {
+    const promotionLinks = [
+      ...mainChainLinks,
+      ...backboneLinks.filter(link => !mainChainLinks.includes(link))
+    ];
+    for (const link of promotionLinks) {
       if (totalFree <= terminalList.length) break;
       const sourceFree = freeValence.get(link.source) || 0;
       const targetFree = freeValence.get(link.target) || 0;
@@ -727,6 +788,12 @@ export function generateMaterialCombinations(
         freeValence.set(link.target, targetFree - 1);
         totalFree -= 2;
       }
+    }
+    if (
+      tags.includes('conductive') &&
+      mainChainLinks.filter(link => link.type === 'double').length < 2
+    ) {
+      return;
     }
 
     let termIdx = 0;
