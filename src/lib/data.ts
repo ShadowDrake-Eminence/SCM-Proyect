@@ -347,15 +347,6 @@ export function generateMaterialCombinations(
     // DSP: si no se encontró una fórmula válida y nueva tras varios intentos, podamos esta rama
     if (!isValid) return;
 
-    // Registramos la fórmula de inmediato para impedir repeticiones dentro del lote
-    // y conservar el historial de exploración.
-    batchFormulas.add(formula);
-    excludeFormulas.add(formula);
-
-    // Dynamic systematic name
-    const candidateName = `${fam.prefix}-${fam.middle} SCM-X${100 + index + 1}`;
-    const scientificName = `${fam.prefix}(${sortedSymbols.join('-')})`;
-
     // Calculate match score based on how well this family matches selected tags
     // Let's design a smart score that ranges between 65% and 98%
     let matchPoints = 0;
@@ -406,27 +397,6 @@ export function generateMaterialCombinations(
       if (t === 'elastic') { flexibility = Math.min(98, flexibility + 40); }
     });
 
-    // Custom explanatory description detailing chemical bonds and physical feasibility
-    let description = `${fam.descTemplate} Esta combinación molecular exótica incorpora una alta densidad de enlaces covalentes estabilizados por la presencia de ${sortedSymbols.map(s => ELEMENTS.find(e => e.symbol === s)?.name || s).join(', ')}. `;
-    if (sortedSymbols.includes('Si')) {
-      description += 'Los enlaces Silicio-Oxígeno aportan una gran estabilidad frente al calor continuo, mientras que los grupos orgánicos colgantes impiden la cristalización rígida. ';
-    }
-    if (sortedSymbols.includes('F')) {
-      description += 'El radio atómico del Flúor genera un efecto de blindaje electrostático muy fuerte sobre el esqueleto principal, inhibiendo la degradación por disolventes orgánicos. ';
-    }
-    if (sortedSymbols.includes('Cl')) {
-      description += 'La polaridad del átomo de Cloro induce atracciones dipolo-dipolo intensas entre cadenas adyacentes, lo cual eleva considerablemente la resistencia mecánica y la rigidez. ';
-    }
-    if (sortedSymbols.includes('Al') || sortedSymbols.includes('Mg') || sortedSymbols.includes('Li') || sortedSymbols.includes('Na') || sortedSymbols.includes('Be')) {
-      description += 'Los cationes metálicos incorporados forman enlaces de coordinación reversibles con los átomos altamente electronegativos, posibilitando propiedades viscoelásticas auto-reparables bajo calor localizado. ';
-    }
-    if (sortedSymbols.includes('He') || sortedSymbols.includes('Ne') || sortedSymbols.includes('Ar')) {
-      description += 'Nota investigativa: Los gases nobles seleccionados actuarían como agentes de atrapamiento molecular o clatratos de fase gaseosa estable en cavidades cristalinas de carbono rígido. ';
-    }
-    description += `Esta formulación teórica es ideal para que el investigador profesional analice su viabilidad sintética y simulación de dinámica molecular de fase secundaria.`;
-
-    // Generate one visual node for every atom in the formula, separating
-    // multivalent backbone atoms from monovalent terminal leaves.
     const nodes: Array<{ id: string; label: string; x: number; y: number; color: string; size: number }> = [];
     const links: Array<{ source: string; target: string; type: 'single' | 'double' }> = [];
 
@@ -452,73 +422,234 @@ export function generateMaterialCombinations(
     });
 
     backboneList.sort((a, b) => getValency(b) - getValency(a));
-    const freeValence = backboneList.map(sym => getValency(sym));
-    const backboneIds = backboneList.map((sym, i) => `${sym}_b${i}`);
+    const wantsBranched = backboneList.length >= 4 && (
+      fam.middle.toLowerCase().includes('ramific') ||
+      fam.middle.toLowerCase().includes('dendr') ||
+      fam.middle.toLowerCase().includes('reticul') ||
+      index % 2 === 1
+    );
+    const mainChainLength = wantsBranched
+      ? Math.max(
+          3,
+          backboneList.length - 4,
+          Math.min(backboneList.length - 1, Math.round(backboneList.length * 0.7))
+        )
+      : backboneList.length;
+    const mainChain = backboneList.slice(0, mainChainLength);
+    const branchPool = backboneList.slice(mainChainLength);
+    const freeValence = new Map<string, number>();
+    const backboneLinks: typeof links = [];
+    const occupiedBranchSides = new Map<string, Set<'top' | 'bot'>>();
+    const lateralBranches: Array<{ node: (typeof nodes)[number]; branchSide: 'top' | 'bot' }> = [];
 
-    backboneList.forEach((sym, i) => {
-      const x = 60 + i * 85;
-      const y = 110 + (i % 2 === 0 ? -10 : 10);
-      nodes.push({
-        id: backboneIds[i],
+    const createBackboneNode = (sym: string, id: string, x: number, y: number) => {
+      const node = {
+        id,
         label: sym,
         x,
         y,
         color: colorFor(sym),
         size: sym === 'Si' ? 20 : 18
+      };
+      nodes.push(node);
+      freeValence.set(id, getValency(sym));
+      occupiedBranchSides.set(id, new Set());
+      return node;
+    };
+
+    const connectBackboneNodes = (source: string, target: string) => {
+      links.push({ source, target, type: 'single' });
+      backboneLinks.push(links[links.length - 1]);
+      freeValence.set(source, (freeValence.get(source) || 0) - 1);
+      freeValence.set(target, (freeValence.get(target) || 0) - 1);
+    };
+
+    const mainChainNodes = mainChain.map((sym, i) => {
+      const y = 110 + (i % 2 === 0 ? -10 : 10);
+      return createBackboneNode(sym, `${sym}_b${i}`, 60 + i * 95, y);
+    });
+
+    for (let i = 1; i < mainChainNodes.length; i++) {
+      connectBackboneNodes(mainChainNodes[i - 1].id, mainChainNodes[i].id);
+    }
+
+    branchPool.forEach((sym, branchIndex) => {
+      const internalIndices = mainChainNodes
+        .map((_, i) => i)
+        .filter(i => i >= 1 && i <= mainChainNodes.length - 2);
+      const candidateIndices = [
+        ...internalIndices,
+        ...mainChainNodes.map((_, i) => i).filter(i => !internalIndices.includes(i))
+      ];
+      const parentIndex = candidateIndices.find(i => {
+        const node = mainChainNodes[i];
+        const occupied = occupiedBranchSides.get(node.id);
+        return (freeValence.get(node.id) || 0) >= 1 &&
+          (!!occupied && (!occupied.has('top') || !occupied.has('bot')));
       });
 
-      if (i > 0) {
-        links.push({
-          source: backboneIds[i - 1],
-          target: backboneIds[i],
-          type: 'single'
-        });
-        freeValence[i - 1] -= 1;
-        freeValence[i] -= 1;
+      if (parentIndex !== undefined) {
+        const parent = mainChainNodes[parentIndex];
+        const occupied = occupiedBranchSides.get(parent.id)!;
+        const branchSide = occupied.has('top') ? 'bot' : 'top';
+        occupied.add(branchSide);
+        const dy = branchSide === 'top' ? -68 : 68;
+        const branchNode = createBackboneNode(
+          sym,
+          `${sym}_br${branchIndex}`,
+          parent.x,
+          parent.y + dy
+        );
+        connectBackboneNodes(parent.id, branchNode.id);
+        lateralBranches.push({ node: branchNode, branchSide });
+        return;
+      }
+
+      const last = mainChainNodes[mainChainNodes.length - 1];
+      if (last && (freeValence.get(last.id) || 0) > 0) {
+        const branchNode = createBackboneNode(
+          sym,
+          `${sym}_b${mainChainNodes.length}`,
+          last.x + 95,
+          110 + (mainChainNodes.length % 2 === 0 ? -10 : 10)
+        );
+        mainChainNodes.push(branchNode);
+        connectBackboneNodes(last.id, branchNode.id);
+        return;
+      }
+
+      const first = mainChainNodes[0];
+      if (first && (freeValence.get(first.id) || 0) > 0) {
+        const branchNode = createBackboneNode(
+          sym,
+          `${sym}_b${mainChainNodes.length}`,
+          first.x - 95,
+          110 + (mainChainNodes.length % 2 === 0 ? -10 : 10)
+        );
+        mainChainNodes.unshift(branchNode);
+        connectBackboneNodes(branchNode.id, first.id);
       }
     });
 
-    let totalFree = freeValence.reduce((a, b) => a + b, 0);
-    for (let i = 0; i < links.length && i + 1 < freeValence.length; i++) {
-      if (
-        totalFree > terminalList.length &&
-        freeValence[i] > 0 &&
-        freeValence[i + 1] > 0 &&
-        links[i].type === 'single'
-      ) {
-        links[i].type = 'double';
-        freeValence[i] -= 1;
-        freeValence[i + 1] -= 1;
+    let totalFree = Array.from(freeValence.values()).reduce((sum, valence) => sum + valence, 0);
+    for (const link of backboneLinks) {
+      if (totalFree <= terminalList.length) break;
+      const sourceFree = freeValence.get(link.source) || 0;
+      const targetFree = freeValence.get(link.target) || 0;
+      if (link.type === 'single' && sourceFree > 0 && targetFree > 0) {
+        link.type = 'double';
+        freeValence.set(link.source, sourceFree - 1);
+        freeValence.set(link.target, targetFree - 1);
         totalFree -= 2;
       }
     }
 
     let termIdx = 0;
-    backboneList.forEach((_, i) => {
-      const slots: Array<{ dx: number; dy: number; suffix: string }> = [
-        { dx: 0, dy: -52, suffix: 'top' },
-        { dx: 0, dy: 52, suffix: 'bot' }
-      ];
-      if (i === 0) slots.unshift({ dx: -52, dy: 0, suffix: 'left' });
-      if (i === backboneList.length - 1) slots.push({ dx: 52, dy: 0, suffix: 'right' });
+    const placeTerminal = (
+      parent: (typeof nodes)[number],
+      slot: { dx: number; dy: number; suffix: string }
+    ) => {
+      if (termIdx >= terminalList.length) return;
+      const termSym = terminalList[termIdx];
+      const termId = `${termSym}_t${termIdx}_${slot.suffix}`;
+      nodes.push({
+        id: termId,
+        label: termSym,
+        x: parent.x + slot.dx,
+        y: parent.y + slot.dy,
+        color: colorFor(termSym),
+        size: termSym === 'H' ? 12 : 15
+      });
+      links.push({ source: parent.id, target: termId, type: 'single' });
+      freeValence.set(parent.id, (freeValence.get(parent.id) || 0) - 1);
+      freeValence.set(termId, 0);
+      termIdx++;
+    };
+
+    mainChainNodes.forEach((node, i) => {
+      const occupied = occupiedBranchSides.get(node.id) || new Set<'top' | 'bot'>();
+      const slots: Array<{ dx: number; dy: number; suffix: string }> = [];
+      if (!occupied.has('top')) slots.push({ dx: 0, dy: -52, suffix: 'top' });
+      if (!occupied.has('bot')) slots.push({ dx: 0, dy: 52, suffix: 'bot' });
+      if (i === 0) slots.push({ dx: -52, dy: 0, suffix: 'left' });
+      if (i === mainChainNodes.length - 1) slots.push({ dx: 52, dy: 0, suffix: 'right' });
 
       for (const slot of slots) {
-        if (freeValence[i] <= 0 || termIdx >= terminalList.length) break;
-        const termSym = terminalList[termIdx++];
-        const termId = `${termSym}_t${termIdx}_${slot.suffix}`;
-        const backboneNode = nodes[i];
-        nodes.push({
-          id: termId,
-          label: termSym,
-          x: backboneNode.x + slot.dx,
-          y: backboneNode.y + slot.dy,
-          color: colorFor(termSym),
-          size: termSym === 'H' ? 12 : 15
-        });
-        links.push({ source: backboneNode.id, target: termId, type: 'single' });
-        freeValence[i] -= 1;
+        if ((freeValence.get(node.id) || 0) <= 0 || termIdx >= terminalList.length) break;
+        placeTerminal(node, slot);
       }
     });
+
+    lateralBranches.forEach(({ node, branchSide }) => {
+      const slots = branchSide === 'top'
+        ? [
+            { dx: 0, dy: -46, suffix: 'top' },
+            { dx: -44, dy: -22, suffix: 'left' },
+            { dx: 44, dy: -22, suffix: 'right' }
+          ]
+        : [
+            { dx: 0, dy: 46, suffix: 'bot' },
+            { dx: -44, dy: 22, suffix: 'left' },
+            { dx: 44, dy: 22, suffix: 'right' }
+          ];
+      for (const slot of slots) {
+        if ((freeValence.get(node.id) || 0) <= 0 || termIdx >= terminalList.length) break;
+        placeTerminal(node, slot);
+      }
+    });
+
+    if (
+      nodes.length !== Object.values(subscripts).reduce((sum, count) => sum + count, 0) ||
+      termIdx !== terminalList.length ||
+      Array.from(freeValence.values()).some(valence => valence !== 0)
+    ) {
+      return;
+    }
+
+    const bondOrderByNode = new Map(nodes.map(node => [node.id, 0]));
+    links.forEach(link => {
+      const bondOrder = link.type === 'double' ? 2 : 1;
+      bondOrderByNode.set(link.source, (bondOrderByNode.get(link.source) || 0) + bondOrder);
+      bondOrderByNode.set(link.target, (bondOrderByNode.get(link.target) || 0) + bondOrder);
+    });
+    if (nodes.some(node => bondOrderByNode.get(node.id) !== getValency(node.label))) return;
+
+    batchFormulas.add(formula);
+    excludeFormulas.add(formula);
+
+    const actualSymbols = Array.from(new Set(nodes.map(node => node.label))).sort((a, b) => {
+      if (a === 'C') return -1;
+      if (b === 'C') return 1;
+      if (a === 'H') return -1;
+      if (b === 'H') return 1;
+      return a.localeCompare(b);
+    });
+    const isActuallyBranched = lateralBranches.length > 0;
+    const topology = isActuallyBranched ? 'ramificado' : 'lineal';
+    const candidateName = `Polímero ${isActuallyBranched ? 'Ramificado' : 'Lineal'} SCM-X${100 + index + 1}`;
+    const scientificName = `Polímero ${topology} (${actualSymbols.join('-')})`;
+    const doubleBondCount = links.filter(link => link.type === 'double').length;
+    const nodeById = new Map(nodes.map(node => [node.id, node]));
+    const linkPairCounts = new Map<string, number>();
+    links.forEach(link => {
+      const source = nodeById.get(link.source);
+      const target = nodeById.get(link.target);
+      if (!source || !target) return;
+      const pairSymbols = [source.label, target.label].sort((a, b) => a.localeCompare(b));
+      const pair = `${pairSymbols[0]}${link.type === 'double' ? '=' : '-'}${pairSymbols[1]}`;
+      linkPairCounts.set(pair, (linkPairCounts.get(pair) || 0) + 1);
+    });
+    const elementNames = actualSymbols.map(sym => ELEMENTS.find(element => element.symbol === sym)?.name || sym);
+    let description = isActuallyBranched
+      ? `Estructura macromolecular ramificada con ${lateralBranches.length} cadena(s) lateral(es). `
+      : 'Cadena polimérica lineal. ';
+    description += `Compuesta por ${nodes.length} átomos (${elementNames.join(', ')}) unidos mediante ${links.length} enlaces covalentes${doubleBondCount > 0 ? `, incluyendo ${doubleBondCount} enlace(s) doble(s)` : ' simples'}. `;
+    description += `Pares de enlaces presentes: ${Array.from(linkPairCounts.entries()).map(([pair, count]) => `${pair} (${count})`).join(', ')}.`;
+    if (linkPairCounts.has('O-Si') || linkPairCounts.has('Si-O')) {
+      description += ' La estructura contiene enlaces reales de Silicio-Oxígeno.';
+    } else if (actualSymbols.includes('Si')) {
+      description += ' El Silicio forma parte del esqueleto mediante enlaces covalentes.';
+    }
 
     validCandidates.push({
       id,

@@ -133,11 +133,16 @@ export default function MoleculeVisualizer({ nodes, links, materialName, formula
     const positions = new Map<string, THREE.Vector3>();
     const minX = Math.min(...nodes.map(node => node.x));
     const maxX = Math.max(...nodes.map(node => node.x));
+    const minY = Math.min(...nodes.map(node => node.y));
+    const maxY = Math.max(...nodes.map(node => node.y));
     const centerX = (minX + maxX) / 2;
-    const scale = Math.max(0.013, Math.min(0.027, 7 / Math.max(1, maxX - minX)));
+    const centerY = (minY + maxY) / 2;
+    const spanX = Math.max(1, maxX - minX);
+    const spanY = Math.max(1, maxY - minY);
+    const scale = Math.max(0.011, Math.min(0.025, 7 / spanX, 4.2 / spanY));
 
     nodes.forEach((node) => {
-      const position = new THREE.Vector3((node.x - centerX) * scale, -(node.y - 110) * scale, (node.x % 3) * 0.12);
+      const position = new THREE.Vector3((node.x - centerX) * scale, -(node.y - centerY) * scale, (node.x % 3) * 0.12);
       positions.set(node.id, position);
       const style = getStyle(node.label, palette);
       const atom = new THREE.Group();
