@@ -500,7 +500,7 @@ export default function App() {
         />
         <ScmLogo size="lg" className="relative z-10 mb-4" animated={!hasStarted} />
         <p className="relative z-10 max-w-2xl text-center text-xs tracking-widest text-black/50 dark:text-white/50 uppercase leading-relaxed font-sans font-light mt-4">
-          Buscador Predictivo de Nuevas Fórmulas & Ingeniería Molecular Avanzada
+          CRIBAJE COMBINATORIO DE POLÍMEROS & VALIDACIÓN ESTEQUIOMÉTRICA
         </p>
         <p
           aria-hidden={hasStarted}
